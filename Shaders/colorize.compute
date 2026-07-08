@@ -1,0 +1,64 @@
+#version 430
+layout(local_size_x = 512) in;
+
+layout(std430, binding = 1) buffer Colors {
+    uint color[];
+};
+
+layout(std430, binding = 3) buffer Visibility {
+    int visibleCount[];
+};
+
+layout(std430, binding = 4) buffer MaxVis {
+    int maxVisibility;
+};
+
+layout(std430, binding = 5) buffer GSDOut {
+    float gsd[];
+};
+
+layout(std430, binding = 7) buffer MaxGSD {
+    uint maxGSD;
+};
+
+uniform uint vertexCount;
+uniform int mode; // 0 = Visibility, 1 = GSD
+
+vec4 gradient(float t)
+{
+    if (t < 0.25) {
+        float k = t / 0.25;
+        return vec4(0.0, 0.0, k, 1.0);
+    } else if (t < 0.50) {
+        float k = (t - 0.25) / 0.25;
+        return vec4(0.0, k, 1.0 - k, 1.0);
+    } else if (t < 0.75) {
+        float k = (t - 0.50) / 0.25;
+        return vec4(k, 1.0, 0.0, 1.0);
+    } else {
+        float k = (t - 0.75) / 0.25;
+        return vec4(1.0, 1.0 - k, 0.0, 1.0);
+    }
+}
+
+void main()
+{
+    uint id = gl_GlobalInvocationID.x;
+    if (id >= vertexCount)
+        return;
+
+    uvec3 rgb;
+    if (mode == 0) {
+        int vis = visibleCount[id];
+        float t = (maxVisibility > 0) ? float(vis) / float(maxVisibility) : 0.0;
+
+        rgb = uvec3(gradient(t) * 255.0);
+        // color[id] = gradient(t);
+    } else if (mode == 1) {
+        float g = gsd[id];
+        float t = (maxGSD > 0u) ? (g * 1e6) / float(maxGSD) : 0.0;
+        rgb = uvec3(gradient(1 - t) * 255.0);
+        // color[id] = gradient(1-t);
+    }
+    color[id] = (rgb.r << 16) | (rgb.g << 8) | rgb.b;
+}

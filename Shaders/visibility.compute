@@ -1,0 +1,88 @@
+#version 430
+layout(local_size_x = 256) in;
+
+layout(std430, binding = 0) buffer Positions {
+    vec4 pos[];
+};
+
+layout(std430, binding = 1) buffer CameraPV {
+    mat4 PV[];
+};
+
+layout(binding = 2) uniform sampler2DArray depthArray;
+
+layout(std430, binding = 3) buffer Visibility {
+    int visibleCount[];
+};
+
+layout(std430, binding = 4) buffer MaxVis {
+    int maxVisibility;
+};
+
+uniform int cameraCount;
+uniform uint vertexCount;
+
+// GSD
+layout(std430, binding = 5) buffer GSDOut {
+    float gsd[];
+};
+
+layout(std430, binding = 6) buffer CameraPos {
+    vec4 camPos[];
+};
+layout(std430, binding = 7) buffer MaxGSD {
+    uint maxGSD;
+};
+
+uniform float sensorSize;
+uniform float focalLength;
+uniform int imageWidth;
+
+void main()
+{
+    uint id = gl_GlobalInvocationID.x;
+
+    if (id >= vertexCount)
+        return;
+
+    int count = 0;
+    float bestGSD = 1e30;
+
+    for (int ci = 0; ci < cameraCount; ci++)
+    {
+        mat4 pv = PV[ci];
+        vec4 clip = pv * pos[id];
+
+        if (clip.w <= 0.0)
+            continue;
+
+        vec3 ndc = clip.xyz / clip.w;
+
+        if (abs(ndc.x) > 1.0 || abs(ndc.y) > 1.0 || abs(ndc.z) > 1.0)
+            continue;
+
+        float u = ndc.x * 0.5 + 0.5;
+        float vTex = ndc.y * 0.5 + 0.5;
+
+        float depthTex = textureLod(depthArray, vec3(u, vTex, ci), 0).r;
+        float vertexDepth = ndc.z * 0.5 + 0.5;
+
+        if (vertexDepth <= depthTex + 0.001) {
+            count++;
+            
+            float P = sensorSize/float(imageWidth);
+            float D = length(pos[id].xyz - camPos[ci].xyz);
+            float GSD =  (D*P) / focalLength;
+
+            bestGSD = min(bestGSD, GSD);
+        }
+    }
+
+    visibleCount[id] += count;
+    atomicMax(maxVisibility, visibleCount[id]);
+
+    gsd[id] = (bestGSD < 1e29) ? bestGSD : 0.0;
+    uint gsdInt = uint(gsd[id] * 1e6);   // GSD in m -> mikrometers
+
+    atomicMax(maxGSD, gsdInt);
+}
